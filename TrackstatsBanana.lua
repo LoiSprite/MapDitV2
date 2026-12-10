@@ -1,8 +1,9 @@
--- Ugc: Celestial Compass -> Elyssia -> Special banner.
--- Optimized: Safe loader, auto-dismiss Notice, resilient loop (no premature stop on slow response).
+-- Ugc: Celestial Compass -> Carrot (Super III) -> Special banner.
+-- Optimized: Bypass UI lock when Compass selection popup opens, auto-pick Carrot (Super III) via UI + Remote.
 local Config = {
-    TargetUnit = "elyssia",
-    TargetName = "Elyssia",
+    TargetUnit = "carrot_super_3",
+    TargetName = "Carrot (Super III)",
+    TargetKeyword = "carrot",
     CompassItem = "celestial_compass_u21",
     Redeem = {
         Enabled = true,
@@ -18,7 +19,7 @@ local Config = {
     ShowTimer = true,
     SummonCount = 10,
     SummonDelay = 1.5,
-    PostTeleportDelay = 2,
+    PostTeleportDelay = 1.5,
     FallbackToSingle = true,
     QuickSummon = true,
     AutoSell = {
@@ -34,7 +35,7 @@ local Config = {
 }
 
 local env = getgenv()
-local KEY = "__ElyssiaCompassSummon"
+local KEY = "__CarrotCompassSummon"
 local previous = env[KEY]
 if previous and (previous.running or previous.inFlight) then
     warn("[Compass] Script dang chay / con yeu cau dang cho; khong chay trung.")
@@ -124,16 +125,28 @@ local function request(remote, ...)
     return table.unpack(result, 2, result.n)
 end
 
-local function clickGuiObject(btn)
-    if not btn or not btn.Visible then return false end
+local function fireGuiButton(btn)
+    if not btn then return false end
+    pcall(function()
+        if type(getconnections) == "function" then
+            if btn.Activated then
+                for _, conn in ipairs(getconnections(btn.Activated)) do conn:Fire() end
+            end
+            if btn.MouseButton1Click then
+                for _, conn in ipairs(getconnections(btn.MouseButton1Click)) do conn:Fire() end
+            end
+        end
+    end)
     local pos = btn.AbsolutePosition
     local size = btn.AbsoluteSize
-    if size.X <= 0 or size.Y <= 0 then return false end
-    local cx = math.floor(pos.X + size.X * 0.5)
-    local cy = math.floor(pos.Y + size.Y * 0.5 + 36)
-    VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-    VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
-    return true
+    if size.X > 0 and size.Y > 0 then
+        local cx = math.floor(pos.X + size.X * 0.5)
+        local cy = math.floor(pos.Y + size.Y * 0.5 + 36)
+        VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+        VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+        return true
+    end
+    return false
 end
 
 local function dismissNoticePopup(playerGui)
@@ -142,14 +155,46 @@ local function dismissNoticePopup(playerGui)
         if obj:IsA("TextButton") and obj.Visible then
             local txt = string.lower((obj.Text or ""):gsub("%s+", " "))
             if txt:find("i understand", 1, true) then
-                pcall(function()
-                    for _, conn in ipairs(getconnections(obj.Activated)) do conn:Fire() end
-                    for _, conn in ipairs(getconnections(obj.MouseButton1Click)) do conn:Fire() end
-                end)
-                clickGuiObject(obj)
+                fireGuiButton(obj)
             end
         end
     end
+end
+
+-- Tự động bấm chọn Carrot (Super III) + Pick nếu bảng CELESTIAL COMPASS đang hiện trên màn hình
+local function tryPickCompassViaUI(playerGui)
+    if not playerGui then return false end
+    local foundCompassTitle = false
+    local carrotBtn = nil
+    local pickBtn = nil
+    local kw = string.lower(Config.TargetKeyword or "carrot")
+
+    for _, obj in ipairs(playerGui:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
+            local raw = (obj.Text or ""):gsub("%s+", " ")
+            local low = string.lower(raw)
+            if low:find("celestial compass", 1, true) then
+                foundCompassTitle = true
+            end
+            if low:find(kw, 1, true) then
+                carrotBtn = obj:IsA("GuiButton") and obj or obj:FindFirstAncestorWhichIsA("GuiButton") or obj
+            end
+            if low == "pick" then
+                pickBtn = obj:IsA("GuiButton") and obj or obj:FindFirstAncestorWhichIsA("GuiButton") or obj
+            end
+        end
+    end
+
+    if foundCompassTitle and carrotBtn then
+        fireGuiButton(carrotBtn)
+        task.wait(0.35)
+        if pickBtn then
+            fireGuiButton(pickBtn)
+            task.wait(0.5)
+        end
+        return true
+    end
+    return false
 end
 
 task.spawn(function()
@@ -161,7 +206,7 @@ task.spawn(function()
         assert(playerGui, "Khong tim thay PlayerGui")
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "ElyssiaCompassStatus"
+        gui.Name = "CarrotCompassStatus"
         gui.IgnoreGuiInset = true
         gui.ResetOnSpawn = false
         gui.DisplayOrder = 10000
@@ -245,12 +290,21 @@ task.spawn(function()
         local function resolveUnitIdByName(targetName, candidateIds)
             if not targetName or targetName == "" then return nil end
             local needle = string.lower(targetName:gsub("%s+", " "):match("^%s*(.-)%s*$"))
+            local keyword = string.lower((Config.TargetKeyword or "carrot"):gsub("%s+", " "):match("^%s*(.-)%s*$"))
             if type(UnitsData) == "table" then
                 if candidateIds then
                     for _, id in ipairs(candidateIds) do
                         local info = UnitsData[id]
                         local displayName = type(info) == "table" and (info.name or info.display_name or info.title)
                         if type(displayName) == "string" and string.lower(displayName:gsub("%s+", " ")) == needle then
+                            return id
+                        end
+                    end
+                    for _, id in ipairs(candidateIds) do
+                        local info = UnitsData[id]
+                        local displayName = type(info) == "table" and (info.name or info.display_name or info.title)
+                        if (type(displayName) == "string" and string.lower(displayName):find(keyword, 1, true))
+                            or string.lower(id):find(keyword, 1, true) then
                             return id
                         end
                     end
@@ -390,65 +444,70 @@ task.spawn(function()
             return amount
         end
 
+        -- Đi tới khu vực Summon nhưng không cho kẹt cứng nếu popup Compass bật đè làm generic_locked = true
         if Loader.IsLobby and Lobby and type(Lobby.teleport_to_summon) == "function" and not GUI.summon_ui.screenGUI.Enabled then
             status("Da co Compass! Dang di den khu vuc Summon...")
-            await(function() return player.Character and not Lobby.generic_locked end, 30, "Nhan vat chua san sang.")
-            Lobby.teleport_to_summon()
+            pcall(function() Lobby.teleport_to_summon() end)
             await(function()
-                return not Lobby.generic_locked and GUI.summon_ui.screenGUI.Enabled
-            end, 30, "Chua mo duoc banner Summon.")
-            task.wait(math.max(0, tonumber(Config.PostTeleportDelay) or 2))
+                tryPickCompassViaUI(playerGui)
+                return GUI.summon_ui.screenGUI.Enabled or not Lobby.generic_locked
+            end, 12)
+            task.wait(math.max(0, tonumber(Config.PostTeleportDelay) or 1.5))
         end
+
+        -- Bấm chọn qua UI nếu popup Compass đang mở sẵn
+        tryPickCompassViaUI(playerGui)
 
         if not GUI.summon_ui.screenGUI.Enabled then
             GUI.summon_ui.screenGUI.Enabled = true
-            task.wait(math.max(0.5, tonumber(Config.PostTeleportDelay) or 2))
+            task.wait(0.8)
         end
         pcall(function() GUI.summon_ui:change_banner(bannerId) end)
         task.wait(0.8)
 
+        -- Đồng bộ & xác nhận chọn Carrot (Super III) qua Remote
         local pick, item = Summon.get_celestial_compass_pick(bannerId)
-        if pick ~= Config.TargetUnit then
-            status("Dang tim va thiet lap Compass cho " .. (Config.TargetName or Config.TargetUnit) .. "...")
-            local allowed = request(getUnits, Config.CompassItem)
-            assert(type(allowed) == "table", "Khong doc duoc danh sach unit cua Compass")
+        status("Dang tim va thiet lap Compass cho " .. (Config.TargetName or Config.TargetUnit) .. "...")
+        local allowed = request(getUnits, Config.CompassItem)
+        assert(type(allowed) == "table", "Khong doc duoc danh sach unit cua Compass")
 
-            local allowedIds = {}
-            for k, v in pairs(allowed) do
-                if type(v) == "string" then
-                    table.insert(allowedIds, v)
-                elseif type(k) == "string" and v then
-                    table.insert(allowedIds, k)
-                end
+        local allowedIds = {}
+        for k, v in pairs(allowed) do
+            if type(v) == "string" then
+                table.insert(allowedIds, v)
+            elseif type(k) == "string" and v then
+                table.insert(allowedIds, k)
             end
+        end
 
-            local matchedByName
-            pcall(function() matchedByName = resolveUnitIdByName(Config.TargetName, allowedIds) end)
-            if matchedByName then
-                Config.TargetUnit = matchedByName
-            else
-                for _, id in ipairs(allowedIds) do
-                    local low = string.lower(id)
-                    if low:find("elyssia", 1, true) then
-                        Config.TargetUnit = id
-                        break
-                    end
-                end
-            end
-
-            local eligible = false
+        local matchedByName
+        pcall(function() matchedByName = resolveUnitIdByName(Config.TargetName, allowedIds) end)
+        if matchedByName then
+            Config.TargetUnit = matchedByName
+        else
+            local kw = string.lower(Config.TargetKeyword or "carrot")
             for _, id in ipairs(allowedIds) do
-                if id == Config.TargetUnit then eligible = true; break end
+                local low = string.lower(id)
+                if low:find(kw, 1, true) then
+                    Config.TargetUnit = id
+                    break
+                end
             end
-            assert(eligible, "Khong tim thay ID hop le cho " .. (Config.TargetName or Config.TargetUnit) .. " (DS: " .. table.concat(allowedIds, ", ") .. ")")
+        end
 
-            if pick ~= Config.TargetUnit then
-                request(setPick, Config.CompassItem, Config.TargetUnit)
-                await(function()
-                    pick, item = Summon.get_celestial_compass_pick(bannerId)
-                    return pick == Config.TargetUnit and item == Config.CompassItem
-                end, 15, "Server chua xac nhan chon Compass.")
-            end
+        local eligible = false
+        for _, id in ipairs(allowedIds) do
+            if id == Config.TargetUnit then eligible = true; break end
+        end
+        assert(eligible, "Khong tim thay ID hop le cho " .. (Config.TargetName or Config.TargetUnit) .. " (DS: " .. table.concat(allowedIds, ", ") .. ")")
+
+        if pick ~= Config.TargetUnit or item ~= Config.CompassItem then
+            request(setPick, Config.CompassItem, Config.TargetUnit)
+            await(function()
+                tryPickCompassViaUI(playerGui)
+                pick, item = Summon.get_celestial_compass_pick(bannerId)
+                return pick == Config.TargetUnit and item == Config.CompassItem
+            end, 15, "Server chua xac nhan chon Compass cho Carrot.")
         end
 
         status("Ap dung Quick Summon va Auto Sell...")
