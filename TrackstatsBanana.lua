@@ -11,7 +11,7 @@ local Config = {
             "SUMMERCOMEBACK",
             "MILLIONFAVES",
             "2MILLIONFAVES",
-            "CELESTIALCOMPASSU21",
+            "HEAVENSSTADIUM",
             "APRILFOOLS",
         },
     },
