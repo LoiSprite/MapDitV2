@@ -1,68 +1,137 @@
--- Ugc: Celestial Compass -> Elyssia -> Special banner.
--- Optimized: Safe loader, auto-dismiss Notice, resilient loop (no premature stop on slow response).
-local Config = {
+-- =============================================================================
+-- ANIME ADVENTURES (UPD 21.6+) — REDEEM ALL CODES & SUMMON COMPASS ELYSSIA ONLY
+-- Đã gỡ bỏ hoàn toàn phần Auto Roll Trait (để bạn chủ động vào roll tay cho chuẩn).
+-- Tương thích 100% với Tool cũ (giữ nguyên getgenv().__ElyssiaCompassSummon, GUI & màu Overlay):
+--   • MÀN HÌNH XANH LÁ (outcome = "success"): ĐÃ CÓ ELYSSIA (Dừng quay ngay, giữ nguyên Gem & Star Remnant dư + Tự khóa Unit)
+--   • MÀN HÌNH ĐỎ      (outcome = "empty")  : HẾT GEM CHƯA RA ELYSSIA / THIẾU COMPASS -> ĐẨY QUA FARM ANIME PIXEL
+-- =============================================================================
+
+local HuntConfig = {
     TargetUnit = "elyssia",
     TargetName = "Elyssia",
     CompassItem = "celestial_compass_u21",
+
+    -- Tự khóa cứng con Elyssia ngay khi vừa nổ để lúc vào roll tay không sợ lỡ tay bán/ép nhầm
+    LockUnitOnSummon = true,
+
+    -- Đồng bộ khi kẹp chung Nousigi Hub (Tắt Auto Summon Event & Redeem Code của Hub để không mở đè Banner Halloween)
+    SyncWithNousigiHub = true,
+    WaitNousigiClaimSeconds = 3.0, -- Chờ Nousigi nhận xong Milestone/Quest lấy thêm Gem & Star Remnant
+
+    -- Danh sách Code còn hạn chuẩn cập nhật cuối tháng 12/2026
     Redeem = {
         Enabled = true,
-        Delay = 1,
+        Delay = 0.45,
+        PerCodeTimeout = 8,
         Codes = {
-            "SUMMERCOMEBACK",
-            "MILLIONFAVES",
-            "2MILLIONFAVES",
-            "HEAVENSSTADIUM",
-            "APRILFOOLS",
+            "CELESTIALCOMPASSU21", -- 1 Celestial Compass + 500 Gems (Cần Join Group Gomu)
+            "HEAVENSSTADIUM",      -- ~2,000 Gems + 25 Star Remnants (Lv 20+ • Upd 21.6)
+            "SORRY4SHUTDOWN",      -- Gems + Star Remnants + Holiday Stars (Lv 20+)
+            "NIGHTMAREARENA",      -- Gems + Star Remnants + Holiday Stars (Lv 20+)
+            "SUMMERCOMEBACK",      -- Gems + Star Remnants + Summer Pearls (Lv 20+)
+            "AACOMEBACK",          -- Gems + Star Remnants + Holiday Stars (Lv 10+)
+            "MILLIONFAVES",        -- Gems + Star Remnants (Lv 20+)
+            "2MILLIONFAVES",       -- Gems + Star Remnants (Lv 20+)
+            "SWORDSMITH",          -- Dự phòng nếu acc đủ điều kiện
         },
     },
-    ShowTimer = true,
+
+    -- Tự nhận thêm Gem/Remnant từ Điểm danh ngày, mốc Level 20, Battlepass & tự đập Broken Star (nếu có) thành +20 Star Remnant
+    ClaimExtraRewards = true,
+
+    -- Cấu hình Summon Banner Compass (EventClover)
     SummonCount = 10,
-    SummonDelay = 1.5,
-    PostTeleportDelay = 2,
+    SummonDelay = 0.9,
+    PostTeleportDelay = 1.2,
     FallbackToSingle = true,
     QuickSummon = true,
+    ForceSkipSummonAnim = true,
+    CompassWaitSeconds = 25,
+
     AutoSell = {
         Normal = { Rare = true, Epic = true, Legendary = false },
         Shiny = { Rare = false, Epic = false, Legendary = false },
         WithTraits = false,
         Skins = { Rare = false, Epic = false, Legendary = false },
     },
-    RequestTimeout = 60,
-    AnimationTimeout = 120,
+
+    -- Ghi file danh sách acc đã nổ Elyssia (kèm số lượt Star Remnant đang có sẵn để bạn tiện mở lên roll tay)
+    SaveLocalLogs = true,
+    ReadyRollLogFile = "aa_has_elyssia_ready_roll.txt",
+    EmptyLogFile = "aa_no_elyssia_for_apl.txt",
+
+    ShowTimer = true,
+    RequestTimeout = 25,
+    AnimationTimeout = 12,
     MaxConsecutiveTimeouts = 5,
-    OverlayTransparency = 0.60,
+    OverlayTransparency = 0.55,
 }
 
-local env = getgenv()
-local KEY = "__ElyssiaCompassSummon"
-local previous = env[KEY]
-if previous and (previous.running or previous.inFlight) then
-    warn("[Compass] Script dang chay / con yeu cau dang cho; khong chay trung.")
-    return
-end
-if previous then
-    for _, connection in ipairs(previous.connections or {}) do connection:Disconnect() end
-    if previous.gui then previous.gui:Destroy() end
+local env = (getgenv and getgenv()) or _G
+
+-- Tự tắt các mục gây đụng UI của Nousigi Hub nếu đang chạy chung
+if HuntConfig.SyncWithNousigiHub and type(env.Config) == "table" then
+    pcall(function()
+        if type(env.Config["Summoner"]) == "table" then
+            env.Config["Summoner"]["Auto Summon Event"] = false
+            env.Config["Summoner"]["Auto Summon"] = false
+            env.Config["Summoner"]["Skip Summon Animation"] = true
+        end
+        if type(env.Config["Misc"]) == "table" then
+            env.Config["Misc"]["Redeem Code"] = false
+        end
+    end)
 end
 
-local state = { running = true, inFlight = false, cancelled = false,
-    received = false, added = 0, pulls = 0, connections = {},
-    startedAt = os.clock(), redeemResults = {} }
+local KEY = "__ElyssiaCompassSummon"
+local previous = env[KEY]
+if previous and previous.running then
+    warn("[AA-Compass] Script dang chay; bo qua lan goi trung.")
+    return previous
+end
+if previous then
+    for _, connection in ipairs(previous.connections or {}) do
+        pcall(function() connection:Disconnect() end)
+    end
+    if previous.gui then
+        pcall(function() previous.gui:Destroy() end)
+    end
+end
+
+local state = {
+    running = true,
+    cancelled = false,
+    received = false,
+    targetUuid = nil,
+    added = 0,
+    pulls = 0,
+    remnants = 0,
+    connections = {},
+    startedAt = os.clock(),
+    redeemResults = {},
+}
 env[KEY] = state
-function state.Stop() state.cancelled = true end
+function state.Stop()
+    state.cancelled = true
+end
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
 local VIM = game:GetService("VirtualInputManager")
+local GuiService = game:GetService("GuiService")
 
 local function await(predicate, seconds, message)
-    local deadline = os.clock() + seconds
+    local deadline = os.clock() + (tonumber(seconds) or 30)
     repeat
-        if state.cancelled then error("Da dung theo yeu cau.", 0) end
+        if state.cancelled then
+            error("Da dung theo yeu cau.", 0)
+        end
         local ok, res = pcall(predicate)
-        if ok and res then return true end
-        task.wait(0.5)
+        if ok and res then
+            return res
+        end
+        task.wait(0.18)
     until os.clock() >= deadline
     if message then
         error(message, 0)
@@ -70,14 +139,51 @@ local function await(predicate, seconds, message)
     return false
 end
 
+-- Gọi Remote có timeout độc lập từng lệnh (không kẹt cờ inFlight toàn cục như script cũ)
+local function invokeWithTimeout(remote, timeoutSec, ...)
+    if state.cancelled then
+        error("Da dung theo yeu cau.", 0)
+    end
+    if not remote then
+        return false, "Remote nil"
+    end
+    local args = table.pack(...)
+    local done = false
+    local packedResult = nil
+
+    task.spawn(function()
+        packedResult = table.pack(pcall(function()
+            return remote:InvokeServer(table.unpack(args, 1, args.n))
+        end))
+        done = true
+    end)
+
+    local deadline = os.clock() + (tonumber(timeoutSec) or HuntConfig.RequestTimeout or 25)
+    while not done and os.clock() < deadline do
+        if state.cancelled then
+            error("Da dung theo yeu cau.", 0)
+        end
+        task.wait(0.08)
+    end
+
+    if not done or not packedResult then
+        return false, "Remote timeout"
+    end
+    if not packedResult[1] then
+        return false, tostring(packedResult[2])
+    end
+    return true, table.unpack(packedResult, 2, packedResult.n)
+end
+
 local label, overlay, stopButton
 local function renderStatus()
     if not label then return end
     local text = (state.message or "Dang khoi dong...")
-        .. "\nCtrl phai: an/hien | " .. state.pulls .. " luot"
-    if Config.ShowTimer then
+        .. string.format("\nCtrl phai: an/hien | Da quay: %d luot | Star Remnant: %d",
+            state.pulls, state.remnants or 0)
+    if HuntConfig.ShowTimer then
         local elapsed = math.max(0, math.floor((state.finishedAt or os.clock()) - state.startedAt))
-        text = text .. string.format(" | Thoi gian: %02d:%02d:%02d",
+        text = text .. string.format(" | %02d:%02d:%02d",
             math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60)
     end
     label.Text = text
@@ -86,67 +192,74 @@ end
 local function status(text)
     state.message = text
     renderStatus()
-    print("[Compass] " .. text)
+    print("[AA-Compass] " .. tostring(text))
+end
+
+local function logAccountResult(fileName, lineText)
+    if not HuntConfig.SaveLocalLogs then return end
+    pcall(function()
+        if type(appendfile) == "function" then
+            appendfile(fileName, lineText .. "\n")
+        elseif type(writefile) == "function" then
+            local prev = ""
+            if type(isfile) == "function" and isfile(fileName) and type(readfile) == "function" then
+                prev = readfile(fileName) or ""
+            end
+            writefile(fileName, prev .. lineText .. "\n")
+        end
+    end)
 end
 
 local function finish(kind, text)
     state.finishedAt = os.clock()
     state.running = false
-    if state.unitConnection then state.unitConnection:Disconnect() end
+    if state.unitConnection then
+        pcall(function() state.unitConnection:Disconnect() end)
+    end
     if state.gui then
-        stopButton.Visible = false
-        overlay.BackgroundColor3 = kind == "success" and Color3.fromRGB(25, 210, 90)
-            or kind == "empty" and Color3.fromRGB(230, 45, 55)
-            or kind == "stopped" and Color3.fromRGB(100, 110, 125)
-            or Color3.fromRGB(240, 160, 35)
-        overlay.Visible = true
+        if stopButton then stopButton.Visible = false end
+        if overlay then
+            overlay.BackgroundColor3 = kind == "success" and Color3.fromRGB(25, 210, 90)
+                or kind == "empty" and Color3.fromRGB(230, 45, 55)
+                or kind == "stopped" and Color3.fromRGB(100, 110, 125)
+                or Color3.fromRGB(240, 160, 35)
+            overlay.Visible = true
+        end
         state.gui.Enabled = true
     end
     state.outcome = kind
     status(text)
 end
 
-local function request(remote, ...)
-    if state.cancelled then error("Da dung theo yeu cau.", 0) end
-    assert(not state.inFlight, "Con remote dang cho ket qua")
-    local args = table.pack(...)
-    local done, result
-    state.inFlight = true
-    task.spawn(function()
-        result = table.pack(pcall(function()
-            return remote:InvokeServer(table.unpack(args, 1, args.n))
-        end))
-        state.inFlight = false
-        done = true
-    end)
-    await(function() return done end, Config.RequestTimeout, "Remote timeout.")
-    if not result[1] then error(tostring(result[2]), 0) end
-    return table.unpack(result, 2, result.n)
-end
-
-local function clickGuiObject(btn)
-    if not btn or not btn.Visible then return false end
-    local pos = btn.AbsolutePosition
-    local size = btn.AbsoluteSize
-    if size.X <= 0 or size.Y <= 0 then return false end
-    local cx = math.floor(pos.X + size.X * 0.5)
-    local cy = math.floor(pos.Y + size.Y * 0.5 + 36)
-    VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-    VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
-    return true
-end
-
-local function dismissNoticePopup(playerGui)
+local function dismissBlockingPopups(playerGui)
     if not playerGui then return end
     for _, obj in ipairs(playerGui:GetDescendants()) do
-        if obj:IsA("TextButton") and obj.Visible then
-            local txt = string.lower((obj.Text or ""):gsub("%s+", " "))
-            if txt:find("i understand", 1, true) then
-                pcall(function()
-                    for _, conn in ipairs(getconnections(obj.Activated)) do conn:Fire() end
-                    for _, conn in ipairs(getconnections(obj.MouseButton1Click)) do conn:Fire() end
-                end)
-                clickGuiObject(obj)
+        if obj:IsA("TextButton") and obj.Visible and obj ~= stopButton then
+            if not (state.gui and obj:IsDescendantOf(state.gui)) then
+                local txt = string.lower((obj.Text or ""):gsub("%s+", " "):match("^%s*(.-)%s*$") or "")
+                if txt:find("i understand", 1, true) or txt:find("got it", 1, true) then
+                    local fired = false
+                    pcall(function()
+                        if type(firesignal) == "function" then
+                            pcall(firesignal, obj.Activated)
+                            pcall(firesignal, obj.MouseButton1Click)
+                            fired = true
+                        elseif type(getconnections) == "function" then
+                            for _, conn in ipairs(getconnections(obj.Activated)) do conn:Fire(); fired = true end
+                            for _, conn in ipairs(getconnections(obj.MouseButton1Click)) do conn:Fire(); fired = true end
+                        end
+                    end)
+                    if not fired and obj.AbsoluteSize.X > 4 and obj.AbsoluteSize.Y > 4 then
+                        local insY = 36
+                        pcall(function() insY = GuiService:GetGuiInset().Y end)
+                        local cx = math.floor(obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5)
+                        local cy = math.floor(obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5 + insY)
+                        if not (cx < 120 and cy < 100) then
+                            VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+                            VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+                        end
+                    end
+                end
             end
         end
     end
@@ -154,12 +267,22 @@ end
 
 task.spawn(function()
     local ok, err = pcall(function()
-        assert(Config.SummonCount == 1 or Config.SummonCount == 10, "SummonCount phai la 1 hoac 10")
+        assert(HuntConfig.SummonCount == 1 or HuntConfig.SummonCount == 10, "SummonCount phai la 1 hoac 10")
         await(function() return game:IsLoaded() and Players.LocalPlayer end, 60, "Game chua load xong.")
         local player = Players.LocalPlayer
         local playerGui = player:WaitForChild("PlayerGui", 30)
         assert(playerGui, "Khong tim thay PlayerGui")
 
+        -- Chống AFK bị văng game sau 20 phút
+        pcall(function()
+            local vu = game:GetService("VirtualUser")
+            table.insert(state.connections, player.Idled:Connect(function()
+                vu:CaptureController()
+                vu:ClickButton2(Vector2.new())
+            end))
+        end)
+
+        -- Khởi tạo HUD & Overlay giữ chuẩn tên cũ cho Tool nhận diện
         local gui = Instance.new("ScreenGui")
         gui.Name = "ElyssiaCompassStatus"
         gui.IgnoreGuiInset = true
@@ -172,7 +295,7 @@ task.spawn(function()
         overlay = Instance.new("Frame")
         overlay.Name = "ResultTint"
         overlay.Size = UDim2.fromScale(1, 1)
-        overlay.BackgroundTransparency = Config.OverlayTransparency
+        overlay.BackgroundTransparency = HuntConfig.OverlayTransparency
         overlay.BorderSizePixel = 0
         overlay.Active = false
         overlay.Visible = false
@@ -182,50 +305,57 @@ task.spawn(function()
         label = Instance.new("TextLabel")
         label.Name = "Status"
         label.AnchorPoint = Vector2.new(0.5, 0)
-        label.Position = UDim2.fromScale(0.5, 0.06)
-        label.Size = UDim2.new(0.75, 0, 0, 84)
+        label.Position = UDim2.fromScale(0.5, 0.05)
+        label.Size = UDim2.new(0.76, 0, 0, 86)
         label.BackgroundColor3 = Color3.fromRGB(18, 23, 30)
-        label.BackgroundTransparency = 0.20
+        label.BackgroundTransparency = 0.16
         label.TextColor3 = Color3.new(1, 1, 1)
         label.Font = Enum.Font.GothamBold
-        label.TextSize = 18
+        label.TextSize = 17
         label.TextWrapped = true
+        label.Active = false
         label.ZIndex = 2
         label.Parent = gui
 
         stopButton = Instance.new("TextButton")
         stopButton.Name = "Stop"
         stopButton.AnchorPoint = Vector2.new(0.5, 0)
-        stopButton.Position = UDim2.new(0.5, 0, 0.06, 90)
+        stopButton.Position = UDim2.new(0.5, 0, 0.05, 92)
         stopButton.Size = UDim2.fromOffset(180, 34)
         stopButton.BackgroundColor3 = Color3.fromRGB(55, 65, 80)
         stopButton.TextColor3 = Color3.new(1, 1, 1)
+        stopButton.Font = Enum.Font.GothamBold
+        stopButton.TextSize = 14
         stopButton.Text = "DUNG QUAY"
         stopButton.ZIndex = 2
         stopButton.Parent = gui
+
         table.insert(state.connections, stopButton.Activated:Connect(state.Stop))
         table.insert(state.connections, UIS.InputBegan:Connect(function(input)
-            if input.KeyCode == Enum.KeyCode.RightControl then gui.Enabled = not gui.Enabled end
-        end))
-        task.spawn(function()
-            while state.running and env[KEY] == state do
-                renderStatus()
-                dismissNoticePopup(playerGui)
-                task.wait(1)
+            if input.KeyCode == Enum.KeyCode.RightControl then
+                gui.Enabled = not gui.Enabled
             end
-        end)
+        end))
 
-        dismissNoticePopup(playerGui)
-        for i = 1, 2 do
-            VIM:SendMouseButtonEvent(400, 300, 0, true, game, 0)
-            VIM:SendMouseButtonEvent(400, 300, 0, false, game, 0)
-            task.wait(0.3)
+        local endpoints = RS:WaitForChild("endpoints", 30)
+        local toServer = endpoints and endpoints:WaitForChild("client_to_server", 30)
+        local toClient = endpoints and endpoints:WaitForChild("server_to_client", 30)
+        assert(toServer and toClient, "Khong tim thay endpoints client_to_server")
+
+        local function findRemote(name)
+            return toServer:FindFirstChild(name) or toServer:WaitForChild(name, 8)
         end
 
-        status("Dang nap du lieu game...")
+        local pinDismiss = toServer:FindFirstChild("pin_dismiss_notice")
+        if pinDismiss then
+            pcall(function() invokeWithTimeout(pinDismiss, 4) end)
+        end
+        dismissBlockingPopups(playerGui)
+
+        status("Dang nap Loader & Session cua Anime Adventures...")
         local src = RS:WaitForChild("src", 30)
         local loaderScript = src and src:WaitForChild("Loader", 30)
-        assert(loaderScript, "Khong tim thay Loader cua game.")
+        assert(loaderScript, "Khong tim thay src.Loader")
         local Loader = require(loaderScript)
 
         local Summon, GUI, Lobby, Core, Banners, UnitsData
@@ -233,14 +363,98 @@ task.spawn(function()
             Summon = Loader.load_client_service(loaderScript, "SummonServiceClient")
             GUI = Loader.load_client_service(loaderScript, "GUIService")
             return Summon and Summon.session and Summon.session.inventory
-                and Summon.session.collection and GUI and GUI.summon_ui
-                and GUI.summon_ui.screenGUI and Summon.BANNER_UNITS
-        end, 60, "Du lieu Summon chua san sang.")
+                and Summon.session.collection and Summon.session.collection.collection_profile_data
+        end, 60, "Session game chua san sang.")
 
         pcall(function() Lobby = Loader.load_client_service(loaderScript, "LobbyServiceClient") end)
-        Core = Loader.load_core_service(loaderScript, "SummonServiceCore")
-        Banners = Loader.load_data(loaderScript, "Banners")
+        pcall(function() Core = Loader.load_core_service(loaderScript, "SummonServiceCore") end)
+        pcall(function() Banners = Loader.load_data(loaderScript, "Banners") end)
         pcall(function() UnitsData = Loader.load_data(loaderScript, "Units") end)
+
+        if HuntConfig.ForceSkipSummonAnim and GUI and GUI.summon_ui then
+            pcall(function()
+                for k, fn in pairs(GUI.summon_ui) do
+                    if type(fn) == "function" then
+                        local kl = string.lower(tostring(k))
+                        if kl == "play_hatch_animation" or kl == "hatch_animation" or kl == "animate_hatch" then
+                            GUI.summon_ui[k] = function(self, ...)
+                                if type(self) == "table" then self.hatching = false end
+                                return
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        local session = Summon.session
+        local stats = player:WaitForChild("_stats", 20)
+        local gemsObj = stats and stats:WaitForChild("gem_amount", 10)
+
+        local function getGems()
+            if gemsObj and type(gemsObj.Value) == "number" then
+                return gemsObj.Value
+            end
+            if session and type(session.gems) == "number" then
+                return session.gems
+            end
+            return 0
+        end
+
+        local function getNormalItemsTable()
+            local inv = session and session.inventory and session.inventory.inventory_profile_data
+            return (type(inv) == "table" and type(inv.normal_items) == "table") and inv.normal_items or {}
+        end
+
+        local function getStarRemnantCount()
+            local normal = getNormalItemsTable()
+            local limRem = tonumber(normal["star_remnant_limited"]) or 0
+            local regRem = tonumber(normal["star_remnant"]) or 0
+            local extraCnt = 0
+            for k, v in pairs(normal) do
+                if type(k) == "string" and type(v) == "number" and v > 0 then
+                    local kl = string.lower(k)
+                    if kl ~= "star_remnant_limited" and kl ~= "star_remnant" and kl:find("star_remnant", 1, true) then
+                        extraCnt = extraCnt + v
+                    end
+                end
+            end
+            return (limRem + regRem + extraCnt)
+        end
+
+        task.spawn(function()
+            while state.running and env[KEY] == state do
+                state.remnants = getStarRemnantCount()
+                renderStatus()
+                dismissBlockingPopups(playerGui)
+                task.wait(0.8)
+            end
+        end)
+
+        local function getCompassInfo()
+            local normal = getNormalItemsTable()
+            local exact = tonumber(normal[HuntConfig.CompassItem]) or 0
+            if exact > 0 then
+                return exact, HuntConfig.CompassItem
+            end
+            for k, v in pairs(normal) do
+                if type(k) == "string" and type(v) == "number" and v > 0 then
+                    if string.lower(k):find("celestial_compass", 1, true) then
+                        return v, k
+                    end
+                end
+            end
+            local fallbackCnt = 0
+            pcall(function()
+                fallbackCnt = tonumber(Summon.get_owned_celestial_compasses(HuntConfig.CompassItem)) or 0
+            end)
+            if fallbackCnt == 0 then
+                pcall(function()
+                    fallbackCnt = tonumber(Summon:get_owned_celestial_compasses(HuntConfig.CompassItem)) or 0
+                end)
+            end
+            return fallbackCnt, HuntConfig.CompassItem
+        end
 
         local function resolveUnitIdByName(targetName, candidateIds)
             if not targetName or targetName == "" then return nil end
@@ -249,15 +463,15 @@ task.spawn(function()
                 if candidateIds then
                     for _, id in ipairs(candidateIds) do
                         local info = UnitsData[id]
-                        local displayName = type(info) == "table" and (info.name or info.display_name or info.title)
-                        if type(displayName) == "string" and string.lower(displayName:gsub("%s+", " ")) == needle then
+                        local dName = type(info) == "table" and (info.name or info.display_name or info.title)
+                        if type(dName) == "string" and string.lower(dName:gsub("%s+", " ")) == needle then
                             return id
                         end
                     end
                 end
                 for id, info in pairs(UnitsData) do
-                    local displayName = type(info) == "table" and (info.name or info.display_name or info.title)
-                    if type(displayName) == "string" and string.lower(displayName:gsub("%s+", " ")) == needle then
+                    local dName = type(info) == "table" and (info.name or info.display_name or info.title)
+                    if type(dName) == "string" and string.lower(dName:gsub("%s+", " ")) == needle then
                         return id
                     end
                 end
@@ -265,283 +479,415 @@ task.spawn(function()
             return nil
         end
 
-        local resolvedEarly
-        pcall(function() resolvedEarly = resolveUnitIdByName(Config.TargetName) end)
-        if resolvedEarly then
-            Config.TargetUnit = resolvedEarly
-            print("[Compass] Da do duoc TargetUnit ID:", Config.TargetUnit)
-        end
+        pcall(function()
+            local earlyId = resolveUnitIdByName(HuntConfig.TargetName)
+            if earlyId then
+                HuntConfig.TargetUnit = earlyId
+            end
+        end)
 
-        local bannerId = Summon.CELESTIAL_COMPASS_BANNER
-        assert(bannerId and Banners[bannerId] and Banners[bannerId].active, "Banner Compass khong hoat dong.")
-
-        local session = Summon.session
-        local lastDismiss = -math.huge
-
-        local function waitForAnimation()
-            local idleSince
-            await(function()
-                dismissNoticePopup(playerGui)
-                if not GUI.summon_ui.hatching then
-                    idleSince = idleSince or os.clock()
-                    return os.clock() - idleSince >= 1
-                end
-                idleSince = nil
-                if GUI.summon_ui.unitInfoGUI.Enabled and os.clock() - lastDismiss >= 1 then
-                    lastDismiss = os.clock()
-                    VIM:SendMouseButtonEvent(1, 1, 0, true, game, 0)
-                    VIM:SendMouseButtonEvent(1, 1, 0, false, game, 0)
-                end
-                return false
-            end, Config.AnimationTimeout, "Animation chua ket thuc.")
-        end
-
-        local function hasTarget()
-            if state.received then return true end
-            if session and session.collection and session.collection.collection_profile_data then
-                for _, unit in pairs(session.collection.collection_profile_data.owned_units or {}) do
-                    if type(unit) == "table" and unit.unit_id == Config.TargetUnit then
-                        state.received = true
-                        return true
+        local function getOwnedTargetUnits()
+            local matches = {}
+            local owned = session and session.collection and session.collection.collection_profile_data
+                and session.collection.collection_profile_data.owned_units
+            if type(owned) ~= "table" then
+                return matches
+            end
+            local targetLow = string.lower(tostring(HuntConfig.TargetUnit or "elyssia"))
+            for keyUuid, u in pairs(owned) do
+                if type(u) == "table" then
+                    local uid = string.lower(tostring(u.unit_id or ""))
+                    if uid == targetLow or (targetLow == "elyssia" and uid:find("elyssia", 1, true)) then
+                        if not u.uuid and type(keyUuid) == "string" then
+                            u.uuid = keyUuid
+                        end
+                        table.insert(matches, u)
                     end
                 end
             end
-            return false
+            table.sort(matches, function(a, b)
+                if (a.shiny == true) ~= (b.shiny == true) then return a.shiny == true end
+                return (tonumber(a._creation_time) or 0) > (tonumber(b._creation_time) or 0)
+            end)
+            return matches
         end
 
-        local function won()
-            status("Da nhan " .. (Config.TargetName or Config.TargetUnit) .. " - dang dong man hinh reveal...")
-            task.wait(1)
-            pcall(waitForAnimation)
-            finish("success", "DA NHAN " .. string.upper(Config.TargetName or Config.TargetUnit) .. " - DUNG QUAY!")
+        local lockRemote = toServer:FindFirstChild("lock_unlock_unit")
+        local function lockTargetUnit(unit)
+            if not HuntConfig.LockUnitOnSummon or not lockRemote or type(unit) ~= "table" then return end
+            if unit.locked == true or unit.is_locked == true then return end
+            pcall(function()
+                invokeWithTimeout(lockRemote, 5, unit.uuid)
+            end)
         end
 
-        local stats = player:WaitForChild("_stats", 30)
-        local gemsObj = stats and stats:WaitForChild("gem_amount", 15)
-
-        local function getGems()
-            if gemsObj and type(gemsObj.Value) == "number" then
-                return gemsObj.Value
-            end
-            if session and session.gems then
-                return session.gems
-            end
-            return 0
-        end
-
-        local endpoints = RS:WaitForChild("endpoints", 30)
-        local toServer = endpoints and endpoints:WaitForChild("client_to_server", 30)
-        local toClient = endpoints and endpoints:WaitForChild("server_to_client", 30)
-        assert(toServer and toClient, "Khong tim thay remote endpoints")
-
-        local function getRemote(name)
-            local remote = toServer:WaitForChild(name, 15)
-            assert(remote and remote:IsA("RemoteFunction"), "Remote khong hop le: " .. name)
-            return remote
-        end
-
-        local buy = getRemote("buy_from_banner")
-        local getUnits = getRemote("get_celestial_compass_units")
-        local setPick = getRemote("set_celestial_compass_pick")
-        local unitAdded = toClient:WaitForChild("unit_added", 15)
+        local unitAdded = toClient:FindFirstChild("unit_added")
         if unitAdded and unitAdded:IsA("RemoteEvent") then
             state.unitConnection = unitAdded.OnClientEvent:Connect(function(unit)
                 if type(unit) == "table" then
                     state.added = state.added + 1
-                    if unit.unit_id == Config.TargetUnit then
+                    local uid = string.lower(tostring(unit.unit_id or ""))
+                    if uid == string.lower(tostring(HuntConfig.TargetUnit)) or uid:find("elyssia", 1, true) then
                         state.received = true
                     end
                 end
             end)
         end
 
-        if hasTarget() then finish("success", "Tai khoan da co " .. (Config.TargetName or Config.TargetUnit) .. "."); return end
-
-        local redeemConfig = Config.Redeem or {}
-        if redeemConfig.Enabled then
-            local redeemRemote = toServer:WaitForChild("redeem_code", 15)
-            if redeemRemote then
-                for _, rawCode in ipairs(redeemConfig.Codes or {}) do
-                    local code = rawCode:match("^%s*(.-)%s*$")
-                    if code ~= "" then
-                        status("Dang redeem code: " .. code)
-                        pcall(function() request(redeemRemote, code) end)
-                        task.wait(math.max(0.5, tonumber(redeemConfig.Delay) or 1))
-                    end
-                end
+        local function completeWithElyssia(prefixMsg)
+            local list = getOwnedTargetUnits()
+            local u = list[1]
+            if u then
+                state.targetUuid = u.uuid
+                lockTargetUnit(u)
             end
-        end
-
-        status("Dang cho du lieu Compass dong bo vao kho...")
-        await(function()
-            if hasTarget() then return true end
-            local owned = 0
+            state.received = true
+            state.remnants = getStarRemnantCount()
+            local gemsLeft = getGems()
             pcall(function()
-                owned = Summon.get_owned_celestial_compasses(Config.CompassItem)
-            end)
-            return owned >= 1
-        end, 120, "Chua thay Compass. Hay chac chan ban da join group/favorite de nhan code SUMMERCOMEBACK.")
-
-        if hasTarget() then finish("success", "Tai khoan da co " .. (Config.TargetName or Config.TargetUnit) .. "."); return end
-
-        local function price()
-            local amount = Core.calculate_hatch_price(session, Banners[bannerId].gem_cost, "gems")
-            assert(type(amount) == "number" and amount > 0, "Gia summon khong hop le")
-            return amount
-        end
-
-        if Loader.IsLobby and Lobby and type(Lobby.teleport_to_summon) == "function" and not GUI.summon_ui.screenGUI.Enabled then
-            status("Da co Compass! Dang di den khu vuc Summon...")
-            await(function() return player.Character and not Lobby.generic_locked end, 30, "Nhan vat chua san sang.")
-            Lobby.teleport_to_summon()
-            await(function()
-                return not Lobby.generic_locked and GUI.summon_ui.screenGUI.Enabled
-            end, 30, "Chua mo duoc banner Summon.")
-            task.wait(math.max(0, tonumber(Config.PostTeleportDelay) or 2))
-        end
-
-        if not GUI.summon_ui.screenGUI.Enabled then
-            GUI.summon_ui.screenGUI.Enabled = true
-            task.wait(math.max(0.5, tonumber(Config.PostTeleportDelay) or 2))
-        end
-        pcall(function() GUI.summon_ui:change_banner(bannerId) end)
-        task.wait(0.8)
-
-        local pick, item = Summon.get_celestial_compass_pick(bannerId)
-        if pick ~= Config.TargetUnit then
-            status("Dang tim va thiet lap Compass cho " .. (Config.TargetName or Config.TargetUnit) .. "...")
-            local allowed = request(getUnits, Config.CompassItem)
-            assert(type(allowed) == "table", "Khong doc duoc danh sach unit cua Compass")
-
-            local allowedIds = {}
-            for k, v in pairs(allowed) do
-                if type(v) == "string" then
-                    table.insert(allowedIds, v)
-                elseif type(k) == "string" and v then
-                    table.insert(allowedIds, k)
+                if GUI and GUI.summon_ui and GUI.summon_ui.screenGUI then
+                    GUI.summon_ui.screenGUI.Enabled = false
                 end
-            end
+            end)
+            logAccountResult(HuntConfig.ReadyRollLogFile, string.format("%s|%s|Remnants:%d|Gems:%d|Pulls:%d", player.Name, HuntConfig.TargetName, state.remnants, gemsLeft, state.pulls))
+            finish("success", string.format("%s | Star Remnant: %d | Gem du: %d", prefixMsg, state.remnants, gemsLeft))
+        end
 
-            local matchedByName
-            pcall(function() matchedByName = resolveUnitIdByName(Config.TargetName, allowedIds) end)
-            if matchedByName then
-                Config.TargetUnit = matchedByName
-            else
-                for _, id in ipairs(allowedIds) do
-                    local low = string.lower(id)
-                    if low:find("elyssia", 1, true) then
-                        Config.TargetUnit = id
-                        break
+        -- =====================================================================
+        -- BƯỚC 1: REDEEM FULL CODE & GOM REWARD MIỄN PHÍ (KỂ CẢ KHI ĐÃ CÓ ELYSSIA ĐỂ GOM ĐỦ STAR REMNANT CHO BẠN ROLL TAY!)
+        -- =====================================================================
+        local redeemCfg = HuntConfig.Redeem or {}
+        if redeemCfg.Enabled then
+            local redeemRemote = findRemote("redeem_code")
+            if redeemRemote then
+                local codeList = redeemCfg.Codes or {}
+                for idx, rawCode in ipairs(codeList) do
+                    local code = tostring(rawCode):match("^%s*(.-)%s*$")
+                    if code ~= "" then
+                        status(string.format("Redeem code (%d/%d): %s | Gem: %d", idx, #codeList, code, getGems()))
+                        local cOk, cRes = invokeWithTimeout(redeemRemote, redeemCfg.PerCodeTimeout or 8, code)
+                        state.redeemResults[code] = cOk and tostring(cRes) or "timeout/err"
+                        task.wait(math.max(0.25, tonumber(redeemCfg.Delay) or 0.45))
                     end
                 end
             end
+        end
 
-            local eligible = false
-            for _, id in ipairs(allowedIds) do
-                if id == Config.TargetUnit then eligible = true; break end
+        if HuntConfig.ClaimExtraRewards then
+            local dailyRemote = toServer:FindFirstChild("claim_daily_reward")
+            if dailyRemote then pcall(function() invokeWithTimeout(dailyRemote, 4) end) end
+            local lvlRemote = toServer:FindFirstChild("claim_player_level_rewards")
+            if lvlRemote then
+                pcall(function() invokeWithTimeout(lvlRemote, 4) end)
+                for _, lv in ipairs({ 5, 10, 15, 20 }) do
+                    pcall(function() invokeWithTimeout(lvlRemote, 2, lv) end)
+                end
             end
-            assert(eligible, "Khong tim thay ID hop le cho " .. (Config.TargetName or Config.TargetUnit) .. " (DS: " .. table.concat(allowedIds, ", ") .. ")")
-
-            if pick ~= Config.TargetUnit then
-                request(setPick, Config.CompassItem, Config.TargetUnit)
-                await(function()
-                    pick, item = Summon.get_celestial_compass_pick(bannerId)
-                    return pick == Config.TargetUnit and item == Config.CompassItem
-                end, 15, "Server chua xac nhan chon Compass.")
+            local bpRemote = toServer:FindFirstChild("claim_battlepass_rewards")
+            if bpRemote then pcall(function() invokeWithTimeout(bpRemote, 4) end) end
+            local useItemRemote = toServer:FindFirstChild("use_item")
+            if useItemRemote then
+                local normal = getNormalItemsTable()
+                for _, bKey in ipairs({ "broken_star_limited", "broken_star" }) do
+                    local bCnt = tonumber(normal[bKey]) or 0
+                    for _ = 1, math.min(bCnt, 20) do
+                        pcall(function() invokeWithTimeout(useItemRemote, 4, bKey, 1) end)
+                        pcall(function() invokeWithTimeout(useItemRemote, 4, bKey) end)
+                        task.wait(0.2)
+                    end
+                end
             end
         end
 
-        status("Ap dung Quick Summon va Auto Sell...")
-        local settings = player:WaitForChild("_settings", 30)
-        local toggleSetting = getRemote("toggle_setting")
-        local function setSetting(name, value)
-            if value == nil then return end
-            local setting = settings:WaitForChild(name, 15)
-            if setting and setting.Value ~= value then
-                pcall(function() request(toggleSetting, name, value) end)
-                setting.Value = value
+        if (tonumber(HuntConfig.WaitNousigiClaimSeconds) or 0) > 0 and type(env.Config) == "table" then
+            status("Cho Nousigi gom not Quest/Milestone lay them Gem & Star Remnant...")
+            task.wait(tonumber(HuntConfig.WaitNousigiClaimSeconds))
+        end
+
+        -- Nếu nick đã có sẵn Elyssia thì dừng báo XANH luôn ngay sau khi đã gom đủ hết Code & Star Remnant!
+        if #getOwnedTargetUnits() > 0 then
+            completeWithElyssia("DA CO SAN " .. string.upper(HuntConfig.TargetName) .. " (SAN SANG ROLL TAY)")
+            return
+        end
+
+        -- =====================================================================
+        -- BƯỚC 2: CHỌN LA BÀN CELESTIAL COMPASS -> SUMMON ELYSSIA & DỪNG NGAY KHI NỔ
+        -- =====================================================================
+        local bannerId = (Summon and Summon.CELESTIAL_COMPASS_BANNER) or "EventClover"
+        if type(Banners) == "table" and (not Banners[bannerId] or not Banners[bannerId].active) then
+            for bKey, bVal in pairs(Banners) do
+                if type(bVal) == "table" and bVal.active and tonumber(bVal.gem_cost) then
+                    bannerId = bKey
+                    break
+                end
             end
         end
-        setSetting("quick_summon", Config.QuickSummon)
-        local autosell = Config.AutoSell or {}
-        for _, rarity in ipairs({ "Rare", "Epic", "Legendary" }) do
-            local suffix = string.lower(rarity)
-            setSetting("autosell_" .. suffix, (autosell.Normal or {})[rarity])
-            setSetting("autosell_" .. suffix .. "_shiny", (autosell.Shiny or {})[rarity])
-            setSetting("autosell_" .. suffix .. "_skins", (autosell.Skins or {})[rarity])
-        end
-        setSetting("autosell_traits", autosell.WithTraits)
 
-        local summonDelay = math.max(0.2, tonumber(Config.SummonDelay) or 1.5)
+        local buyRemote = findRemote("buy_from_banner")
+        local getUnitsRemote = findRemote("get_celestial_compass_units")
+        local setPickRemote = findRemote("set_celestial_compass_pick")
+        assert(buyRemote, "Khong tim thay Remote buy_from_banner")
+
+        local function getCurrentCompassPick()
+            local p1, p2
+            pcall(function() p1, p2 = Summon.get_celestial_compass_pick(bannerId) end)
+            if type(p1) == "table" then p1 = p1.unit_id or p1.pick or p1[1] end
+            if not p1 then
+                pcall(function() p1, p2 = Summon:get_celestial_compass_pick(bannerId) end)
+                if type(p1) == "table" then p1 = p1.unit_id or p1.pick or p1[1] end
+            end
+            return p1, p2
+        end
+
+        pcall(function()
+            if Loader.IsLobby and Lobby and type(Lobby.teleport_to_summon) == "function" then
+                if not (GUI and GUI.summon_ui and GUI.summon_ui.screenGUI and GUI.summon_ui.screenGUI.Enabled) then
+                    status("Dang di chuyen toi khu Summon...")
+                    Lobby.teleport_to_summon()
+                    await(function()
+                        return GUI and GUI.summon_ui and GUI.summon_ui.screenGUI and GUI.summon_ui.screenGUI.Enabled
+                    end, 8)
+                    task.wait(math.max(0.4, tonumber(HuntConfig.PostTeleportDelay) or 1.2))
+                end
+            end
+            if GUI and GUI.summon_ui then
+                if GUI.summon_ui.screenGUI and not GUI.summon_ui.screenGUI.Enabled then
+                    GUI.summon_ui.screenGUI.Enabled = true
+                    task.wait(0.5)
+                end
+                pcall(function() GUI.summon_ui:change_banner(bannerId) end)
+            end
+        end)
+
+        local currentPick = getCurrentCompassPick()
+        if string.lower(tostring(currentPick or "")) ~= string.lower(tostring(HuntConfig.TargetUnit)) then
+            status("Dang kiem tra Celestial Compass trong tui do...")
+            local compassCnt, compassKey = 0, HuntConfig.CompassItem
+            await(function()
+                if #getOwnedTargetUnits() > 0 then return true end
+                compassCnt, compassKey = getCompassInfo()
+                currentPick = getCurrentCompassPick()
+                return compassCnt >= 1 or string.lower(tostring(currentPick or "")) == string.lower(tostring(HuntConfig.TargetUnit))
+            end, HuntConfig.CompassWaitSeconds or 25)
+
+            if #getOwnedTargetUnits() > 0 then
+                completeWithElyssia("DA NHAN " .. string.upper(HuntConfig.TargetName) .. " - DUNG QUAY")
+                return
+            end
+
+            compassCnt, compassKey = getCompassInfo()
+            currentPick = getCurrentCompassPick()
+
+            if string.lower(tostring(currentPick or "")) ~= string.lower(tostring(HuntConfig.TargetUnit)) then
+                if compassCnt < 1 then
+                    logAccountResult(HuntConfig.EmptyLogFile, player.Name .. "|NO_COMPASS|Gems:" .. getGems())
+                    finish("empty", "KHONG CO CELESTIAL COMPASS (Kiem tra Join Group Gomu) -> CHUYEN ANIME PIXEL")
+                    return
+                end
+
+                status("Dang chon " .. HuntConfig.TargetName .. " tren Celestial Compass (" .. compassKey .. ")...")
+                if getUnitsRemote then
+                    local uOk, allowed = invokeWithTimeout(getUnitsRemote, 15, compassKey)
+                    if uOk and type(allowed) == "table" then
+                        local allowedIds = {}
+                        for k, v in pairs(allowed) do
+                            if type(v) == "string" then
+                                table.insert(allowedIds, v)
+                            elseif type(k) == "string" and v then
+                                table.insert(allowedIds, k)
+                            end
+                        end
+                        local byName = resolveUnitIdByName(HuntConfig.TargetName, allowedIds)
+                        if byName then
+                            HuntConfig.TargetUnit = byName
+                        else
+                            for _, id in ipairs(allowedIds) do
+                                if string.lower(id):find("elyssia", 1, true) then
+                                    HuntConfig.TargetUnit = id
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+
+                if setPickRemote then
+                    for _, argsTry in ipairs({
+                        { compassKey, HuntConfig.TargetUnit },
+                        { bannerId, compassKey, HuntConfig.TargetUnit },
+                        { HuntConfig.TargetUnit, compassKey },
+                    }) do
+                        local callOk, res = invokeWithTimeout(setPickRemote, 12, table.unpack(argsTry))
+                        local chkPick = getCurrentCompassPick()
+                        if (callOk and res ~= false) or string.lower(tostring(chkPick or "")) == string.lower(tostring(HuntConfig.TargetUnit)) then
+                            break
+                        end
+                        task.wait(0.35)
+                    end
+                end
+            end
+        end
+
+        -- Bật Quick Summon & Auto Sell rác (Rare/Epic) để không đầy túi khi quay
+        pcall(function()
+            local settingsFolder = player:FindFirstChild("_settings") or player:WaitForChild("_settings", 8)
+            local toggleRemote = findRemote("toggle_setting")
+            if settingsFolder and toggleRemote then
+                local function applySetting(sName, val)
+                    if val == nil then return end
+                    local obj = settingsFolder:FindFirstChild(sName)
+                    if obj and obj.Value ~= val then
+                        invokeWithTimeout(toggleRemote, 5, sName, val)
+                    end
+                end
+                applySetting("quick_summon", HuntConfig.QuickSummon)
+                local as = HuntConfig.AutoSell or {}
+                for _, rar in ipairs({ "Rare", "Epic", "Legendary" }) do
+                    local suf = string.lower(rar)
+                    applySetting("autosell_" .. suf, (as.Normal or {})[rar])
+                    applySetting("autosell_" .. suf .. "_shiny", (as.Shiny or {})[rar])
+                    applySetting("autosell_" .. suf .. "_skins", (as.Skins or {})[rar])
+                end
+                applySetting("autosell_traits", as.WithTraits)
+            end
+        end)
+
+        local function getSinglePullPrice()
+            local baseCost = (type(Banners) == "table" and Banners[bannerId] and tonumber(Banners[bannerId].gem_cost)) or 50
+            local calc = nil
+            if Core and type(Core.calculate_hatch_price) == "function" then
+                pcall(function()
+                    calc = Core.calculate_hatch_price(session, baseCost, "gems")
+                end)
+            end
+            return (type(calc) == "number" and calc > 0) and calc or baseCost
+        end
+
+        local function waitSummonIdle()
+            local deadline = os.clock() + (tonumber(HuntConfig.AnimationTimeout) or 12)
+            local idleSince = nil
+            while os.clock() < deadline do
+                if state.cancelled then error("Da dung theo yeu cau.", 0) end
+                dismissBlockingPopups(playerGui)
+                local isHatching = false
+                local infoOpen = false
+                pcall(function()
+                    if HuntConfig.ForceSkipSummonAnim and GUI and GUI.summon_ui then
+                        GUI.summon_ui.hatching = false
+                    end
+                    isHatching = (GUI and GUI.summon_ui and GUI.summon_ui.hatching) == true
+                    infoOpen = (GUI and GUI.summon_ui and GUI.summon_ui.unitInfoGUI and GUI.summon_ui.unitInfoGUI.Enabled) == true
+                end)
+                if infoOpen then
+                    pcall(function() GUI.summon_ui.unitInfoGUI.Enabled = false end)
+                end
+                if not isHatching then
+                    idleSince = idleSince or os.clock()
+                    if os.clock() - idleSince >= 0.3 then
+                        return true
+                    end
+                else
+                    idleSince = nil
+                end
+                task.wait(0.2)
+            end
+            return false
+        end
+
+        local summonDelay = math.max(0.25, tonumber(HuntConfig.SummonDelay) or 0.9)
         local consecutiveTimeouts = 0
+        local autosellRemote = toServer:FindFirstChild("autosell_hatched_units")
 
         while true do
             if state.cancelled then error("Da dung theo yeu cau.", 0) end
-            if hasTarget() then won(); return end
-            waitForAnimation()
-            if hasTarget() then won(); return end
-
-            local singlePrice = price()
-            local currentGems = getGems()
-
-            if currentGems < singlePrice then
-                finish("empty", "HET GEM QUAY - CHUA RA " .. string.upper(Config.TargetName or Config.TargetUnit) .. ". Con lai: " .. currentGems .. " gem."); return
+            if state.received or #getOwnedTargetUnits() > 0 then
+                waitSummonIdle()
+                completeWithElyssia("DA NHAN " .. string.upper(HuntConfig.TargetName) .. " - DUNG QUAY")
+                return
             end
 
-            local capacity = session.collection.collection_profile_data.capacity
-            local freeSlots = type(capacity) == "number" and capacity - session.collection:size() or math.huge
-            local count = Config.SummonCount
-            if count == 10 and (currentGems < singlePrice * 10 or freeSlots < 10) then
-                if Config.FallbackToSingle then
-                    count = 1
-                    if currentGems < singlePrice then
-                        finish("empty", "HET GEM QUAY - CHUA RA " .. string.upper(Config.TargetName or Config.TargetUnit) .. ". Con lai: " .. currentGems .. " gem."); return
-                    end
-                else
-                    finish("empty", "Khong du gem de quay x10."); return
-                end
+            waitSummonIdle()
+            if state.received or #getOwnedTargetUnits() > 0 then
+                completeWithElyssia("DA NHAN " .. string.upper(HuntConfig.TargetName) .. " - DUNG QUAY")
+                return
             end
-            assert(freeSlots >= count, "Kho unit khong du cho cho x" .. count)
 
-            local beforeGems = currentGems
-            local beforeAdded = state.added
-            status("Dang quay " .. (Config.TargetName or Config.TargetUnit) .. " x" .. count .. " | Gem: " .. beforeGems)
-
-            local reqOk, accepted = pcall(function()
-                return request(buy, bannerId, count == 10 and "gems10" or "gems")
+            pcall(function()
+                if GUI and GUI.summon_ui then GUI.summon_ui:change_banner(bannerId) end
             end)
 
-            if not reqOk then
-                consecutiveTimeouts = consecutiveTimeouts + 1
-                status("Server phan hoi cham (" .. consecutiveTimeouts .. "/" .. Config.MaxConsecutiveTimeouts .. "), dang dong bo lai...")
-                if consecutiveTimeouts >= Config.MaxConsecutiveTimeouts then
-                    error("Server khong phan hoi qua nhieu lan lien tiep.", 0)
+            local singlePrice = getSinglePullPrice()
+            local curGems = getGems()
+            if curGems < singlePrice then
+                logAccountResult(HuntConfig.EmptyLogFile, string.format("%s|OUT_OF_GEMS_NO_ELYSSIA|Pulls:%d|GemsLeft:%d", player.Name, state.pulls, curGems))
+                finish("empty", string.format("HET GEM (%d gem, %d luot) - CHUA RA %s!", curGems, state.pulls, string.upper(HuntConfig.TargetName)))
+                return
+            end
+
+            local freeSlots = math.huge
+            pcall(function()
+                local cap = session.collection.collection_profile_data.capacity
+                local curSize = session.collection:size()
+                if type(cap) == "number" and type(curSize) == "number" then
+                    freeSlots = cap - curSize
                 end
-                task.wait(3)
-            else
-                assert(accepted ~= false, "Server tu choi summon.")
-                state.pulls = state.pulls + count
+            end)
 
-                local confirmed = await(function()
-                    if hasTarget() then return true end
-                    return getGems() < beforeGems or state.added > beforeAdded
-                end, Config.RequestTimeout)
+            if freeSlots < 2 and autosellRemote then
+                pcall(function() invokeWithTimeout(autosellRemote, 5) end)
+                task.wait(0.25)
+            end
 
-                if confirmed then
-                    consecutiveTimeouts = 0
+            local count = HuntConfig.SummonCount
+            if count == 10 and (curGems < singlePrice * 10 or freeSlots < 10) then
+                if HuntConfig.FallbackToSingle and freeSlots >= 1 and curGems >= singlePrice then
+                    count = 1
+                elseif freeSlots < 1 then
+                    logAccountResult(HuntConfig.EmptyLogFile, player.Name .. "|BAG_FULL_NO_ELYSSIA")
+                    finish("empty", "TUI UNIT DAY & CHUA RA " .. string.upper(HuntConfig.TargetName) .. "!")
+                    return
                 else
-                    consecutiveTimeouts = consecutiveTimeouts + 1
-                    status("Luot quay dong bo cham (" .. consecutiveTimeouts .. "/" .. Config.MaxConsecutiveTimeouts .. "), tiep tuc kiem tra...")
-                    if consecutiveTimeouts >= Config.MaxConsecutiveTimeouts then
-                        error("Mat dong bo ket qua quay qua nhieu lan.", 0)
-                    end
+                    logAccountResult(HuntConfig.EmptyLogFile, player.Name .. "|OUT_OF_GEMS_NO_ELYSSIA")
+                    finish("empty", "KHONG DU GEM QUAY TIEP!")
+                    return
                 end
             end
 
-            if hasTarget() then won(); return end
+            local beforeGems = curGems
+            local beforeAdded = state.added
+            status(string.format("Dang Summon %s x%d | Gem: %d", HuntConfig.TargetName, count, beforeGems))
+
+            local bOk, accepted = invokeWithTimeout(buyRemote, 25, bannerId, count == 10 and "gems10" or "gems")
+            if not bOk then
+                consecutiveTimeouts = consecutiveTimeouts + 1
+                status(string.format("Summon phan hoi cham (%d/%d), thu lai...", consecutiveTimeouts, HuntConfig.MaxConsecutiveTimeouts))
+                if consecutiveTimeouts >= HuntConfig.MaxConsecutiveTimeouts then
+                    error("Server Summon timeout lien tiep qua gioi han.", 0)
+                end
+                task.wait(1.8)
+            elseif accepted == false then
+                consecutiveTimeouts = consecutiveTimeouts + 1
+                task.wait(1.2)
+                if consecutiveTimeouts >= HuntConfig.MaxConsecutiveTimeouts then
+                    error("Server tu choi buy_from_banner.", 0)
+                end
+            else
+                state.pulls = state.pulls + count
+                local synced = await(function()
+                    return state.received or #getOwnedTargetUnits() > 0 or getGems() < beforeGems or state.added > beforeAdded
+                end, 12)
+                consecutiveTimeouts = synced and 0 or (consecutiveTimeouts + 1)
+            end
+
+            if state.received or #getOwnedTargetUnits() > 0 then
+                waitSummonIdle()
+                completeWithElyssia("DA NHAN " .. string.upper(HuntConfig.TargetName) .. " - DUNG QUAY")
+                return
+            end
             task.wait(summonDelay)
         end
     end)
+
     if not ok then
         finish(state.cancelled and "stopped" or "error", tostring(err))
     end
